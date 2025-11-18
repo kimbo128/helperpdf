@@ -1,0 +1,230 @@
+{
+  "name": "PDF to LinkedIn Carousel (with Helper API)",
+  "nodes": [
+    {
+      "parameters": {},
+      "name": "Manual Trigger",
+      "type": "n8n-nodes-base.manualTrigger",
+      "position": [240, 300],
+      "typeVersion": 1
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "name": "pdf_url",
+              "value": "https://www.arturmarkus.com/the-rise-of-machine-unlearning-balancing-data-privacy-and-model-performance-in-2025/?pdf=3103",
+              "type": "string"
+            },
+            {
+              "name": "title",
+              "value": "The Rise of Machine Unlearning",
+              "type": "string"
+            },
+            {
+              "name": "description",
+              "value": "Machine unlearning promises to surgically excise private data without gutting performance.",
+              "type": "string"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "name": "Set Test Data",
+      "type": "n8n-nodes-base.set",
+      "position": [460, 300],
+      "typeVersion": 3.4
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://YOUR-APP.railway.app/convert-pdf",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ { \"pdf_url\": $json.pdf_url, \"dpi\": 200 } }}",
+        "options": {
+          "timeout": 60000
+        }
+      },
+      "name": "Convert PDF to Images",
+      "type": "n8n-nodes-base.httpRequest",
+      "position": [680, 300],
+      "typeVersion": 4.2
+    },
+    {
+      "parameters": {
+        "jsCode": "// Convert API response to n8n binary format\nconst images = $input.item.json.images;\nconst blogData = $('Set Test Data').item.json;\n\nreturn images.map((img) => ({\n  json: {\n    pageNumber: img.page_number,\n    totalPages: images.length,\n    title: blogData.title,\n    description: blogData.description\n  },\n  binary: {\n    data: {\n      data: Buffer.from(img.image_base64, 'base64'),\n      mimeType: 'image/png',\n      fileName: `page_${img.page_number}.png`\n    }\n  }\n}));"
+      },
+      "name": "Convert to Binary",
+      "type": "n8n-nodes-base.code",
+      "position": [900, 300],
+      "typeVersion": 2
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.linkedin.com/v2/assets?action=registerUpload",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "linkedInOAuth2Api",
+        "sendBody": true,
+        "bodyParameters": {
+          "parameters": [
+            {
+              "name": "registerUploadRequest",
+              "value": "={{ { \"recipes\": [\"urn:li:digitalmediaRecipe:feedshare-image\"], \"owner\": \"urn:li:person:r2ddH7Jvry\", \"serviceRelationships\": [{ \"relationshipType\": \"OWNER\", \"identifier\": \"urn:li:userGeneratedContent\" }] } }}"
+            }
+          ]
+        }
+      },
+      "name": "Register LinkedIn Upload",
+      "type": "n8n-nodes-base.httpRequest",
+      "position": [1120, 300],
+      "typeVersion": 4.2
+    },
+    {
+      "parameters": {
+        "method": "PUT",
+        "url": "={{ $json.value.uploadMechanism['com.linkedin.digitalmedia.uploading.MediaUploadHttpRequest'].uploadUrl }}",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "linkedInOAuth2Api",
+        "sendBody": true,
+        "contentType": "binaryData",
+        "options": {}
+      },
+      "name": "Upload Image Binary",
+      "type": "n8n-nodes-base.httpRequest",
+      "position": [1340, 300],
+      "typeVersion": 4.2
+    },
+    {
+      "parameters": {
+        "aggregate": "aggregateAllItemData",
+        "fieldsToAggregate": {
+          "fields": [
+            {
+              "fieldToAggregate": "asset",
+              "outputFieldName": "assets"
+            }
+          ]
+        }
+      },
+      "name": "Aggregate Assets",
+      "type": "n8n-nodes-base.aggregate",
+      "position": [1560, 300],
+      "typeVersion": 1
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.linkedin.com/v2/ugcPosts",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "linkedInOAuth2Api",
+        "sendBody": true,
+        "bodyParameters": {
+          "parameters": [
+            {
+              "name": "author",
+              "value": "=\"urn:li:person:r2ddH7Jvry\""
+            },
+            {
+              "name": "lifecycleState",
+              "value": "=\"PUBLISHED\""
+            },
+            {
+              "name": "specificContent",
+              "value": "={{ { \"com.linkedin.ugc.ShareContent\": { \"shareCommentary\": { \"text\": $('Set Test Data').item.json.title + \"\\n\\n\" + $('Set Test Data').item.json.description + \"\\n\\n#AI #MachineLearning\" }, \"shareMediaCategory\": \"IMAGE\", \"media\": $json.assets.map(a => ({ \"status\": \"READY\", \"media\": a })) } } }}"
+            },
+            {
+              "name": "visibility",
+              "value": "={{ { \"com.linkedin.ugc.MemberNetworkVisibility\": \"PUBLIC\" } }}"
+            }
+          ]
+        }
+      },
+      "name": "Create LinkedIn Post",
+      "type": "n8n-nodes-base.httpRequest",
+      "position": [1780, 300],
+      "typeVersion": 4.2
+    }
+  ],
+  "connections": {
+    "Manual Trigger": {
+      "main": [
+        [
+          {
+            "node": "Set Test Data",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Set Test Data": {
+      "main": [
+        [
+          {
+            "node": "Convert PDF to Images",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Convert PDF to Images": {
+      "main": [
+        [
+          {
+            "node": "Convert to Binary",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Convert to Binary": {
+      "main": [
+        [
+          {
+            "node": "Register LinkedIn Upload",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Register LinkedIn Upload": {
+      "main": [
+        [
+          {
+            "node": "Upload Image Binary",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Upload Image Binary": {
+      "main": [
+        [
+          {
+            "node": "Aggregate Assets",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Aggregate Assets": {
+      "main": [
+        [
+          {
+            "node": "Create LinkedIn Post",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  }
+}
