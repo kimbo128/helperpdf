@@ -1,0 +1,355 @@
+{
+  "name": "LinkedIn Carousel Auto-Post",
+  "nodes": [
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "hours",
+              "hoursInterval": 1
+            }
+          ]
+        }
+      },
+      "id": "schedule-trigger-1",
+      "name": "Schedule Trigger",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "position": [240, 300],
+      "typeVersion": 1.2
+    },
+    {
+      "parameters": {
+        "url": "https://arturmarkus.com/wp-json/wp/v2/posts?per_page=1&orderby=date&order=desc&status=publish&_fields=id,title,content,link,featured_media",
+        "options": {}
+      },
+      "id": "get-latest-post",
+      "name": "Get Latest WordPress Post",
+      "type": "n8n-nodes-base.httpRequest",
+      "position": [460, 300],
+      "typeVersion": 4.2
+    },
+    {
+      "parameters": {
+        "jsCode": "// Check if we've already processed this post\nconst postId = $input.item.json.id;\nconst lastProcessedId = $('Get Last Processed ID').first()?.json?.last_post_id || 0;\n\nif (postId <= lastProcessedId) {\n  // Already processed, skip\n  return [];\n}\n\n// Extract post data\nconst post = $input.item.json;\nconst title = post.title?.rendered || post.title || '';\nconst content = post.content?.rendered || post.content || '';\nconst postLink = post.link || '';\nconst featuredMediaId = post.featured_media || null;\n\n// Extract PDF URL from post link (assuming format: ?pdf=3103)\nconst pdfUrl = postLink.includes('?pdf=') ? postLink : `${postLink}?pdf=${postId}`;\n\nreturn [{\n  json: {\n    post_id: postId,\n    title: title,\n    content: content,\n    post_link: postLink,\n    pdf_url: pdfUrl,\n    featured_media_id: featuredMediaId\n  }\n}];"
+      },
+      "id": "check-and-extract",
+      "name": "Check & Extract Post Data",
+      "type": "n8n-nodes-base.code",
+      "position": [680, 300],
+      "typeVersion": 2
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "id": "condition-1",
+              "leftValue": "={{ $json.post_id }}",
+              "rightValue": "",
+              "operator": {
+                "type": "number",
+                "operation": "notEmpty"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "if-new-post",
+      "name": "If New Post",
+      "type": "n8n-nodes-base.if",
+      "position": [900, 300],
+      "typeVersion": 2
+    },
+    {
+      "parameters": {
+        "url": "=https://arturmarkus.com/wp-json/wp/v2/media/{{ $json.featured_media_id }}",
+        "options": {}
+      },
+      "id": "get-featured-image",
+      "name": "Get Featured Image URL",
+      "type": "n8n-nodes-base.httpRequest",
+      "position": [1120, 200],
+      "typeVersion": 4.2,
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "name": "featured_image_url",
+              "value": "={{ $json.source_url || $json.guid?.rendered || '' }}",
+              "type": "string"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "extract-image-url",
+      "name": "Extract Image URL",
+      "type": "n8n-nodes-base.set",
+      "position": [1340, 200],
+      "typeVersion": 3.4
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "=https://YOUR-HELPERPDF-APP.railway.app/generate-carousel",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"title\": \"{{ $('Check & Extract Post Data').item.json.title }}\",\n  \"post_content\": \"{{ $('Check & Extract Post Data').item.json.content }}\",\n  \"pdf_url\": \"{{ $('Check & Extract Post Data').item.json.pdf_url }}\",\n  \"featured_image_url\": \"{{ $json.featured_image_url }}\",\n  \"format\": \"jpg\",\n  \"quality\": 90\n}",
+        "options": {
+          "timeout": 120000
+        }
+      },
+      "id": "generate-carousel",
+      "name": "Generate Carousel Slides",
+      "type": "n8n-nodes-base.httpRequest",
+      "position": [1560, 200],
+      "typeVersion": 4.2
+    },
+    {
+      "parameters": {
+        "jsCode": "// Convert base64 images to n8n binary format\nconst slides = $input.item.json.slides;\nconst postData = $('Check & Extract Post Data').item.json;\n\nreturn slides.map((slide, index) => ({\n  json: {\n    slideNumber: slide.slide_number,\n    slideType: slide.slide_type,\n    totalSlides: slides.length,\n    postTitle: postData.title,\n    postLink: postData.post_link\n  },\n  binary: {\n    data: {\n      data: Buffer.from(slide.image_base64, 'base64'),\n      mimeType: slide.mime_type,\n      fileName: `carousel_slide_${slide.slide_number}.${slide.mime_type === 'image/jpeg' ? 'jpg' : 'png'}`\n    }\n  }\n}));"
+      },
+      "id": "convert-to-binary",
+      "name": "Convert Slides to Binary",
+      "type": "n8n-nodes-base.code",
+      "position": [1780, 200],
+      "typeVersion": 2
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.linkedin.com/v2/assets?action=registerUpload",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "linkedInOAuth2Api",
+        "sendBody": true,
+        "bodyParameters": {
+          "parameters": [
+            {
+              "name": "registerUploadRequest",
+              "value": "={{ { \"recipes\": [\"urn:li:digitalmediaRecipe:feedshare-image\"], \"owner\": \"urn:li:person:YOUR_PERSON_URN\", \"serviceRelationships\": [{ \"relationshipType\": \"OWNER\", \"identifier\": \"urn:li:userGeneratedContent\" }] } }}"
+            }
+          ]
+        }
+      },
+      "id": "register-upload",
+      "name": "Register LinkedIn Upload",
+      "type": "n8n-nodes-base.httpRequest",
+      "position": [2000, 200],
+      "typeVersion": 4.2
+    },
+    {
+      "parameters": {
+        "method": "PUT",
+        "url": "={{ $json.value.uploadMechanism['com.linkedin.digitalmedia.uploading.MediaUploadHttpRequest'].uploadUrl }}",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "linkedInOAuth2Api",
+        "sendBody": true,
+        "contentType": "binaryData",
+        "inputDataFieldName": "data",
+        "options": {}
+      },
+      "id": "upload-image",
+      "name": "Upload Image to LinkedIn",
+      "type": "n8n-nodes-base.httpRequest",
+      "position": [2220, 200],
+      "typeVersion": 4.2
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "name": "asset",
+              "value": "={{ $json.value.asset }}",
+              "type": "string"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "extract-asset",
+      "name": "Extract Asset URN",
+      "type": "n8n-nodes-base.set",
+      "position": [2440, 200],
+      "typeVersion": 3.4
+    },
+    {
+      "parameters": {
+        "aggregate": "aggregateAllItemData",
+        "fieldsToAggregate": {
+          "fields": [
+            {
+              "fieldToAggregate": "asset",
+              "outputFieldName": "assets"
+            }
+          ]
+        }
+      },
+      "id": "aggregate-assets",
+      "name": "Aggregate All Assets",
+      "type": "n8n-nodes-base.aggregate",
+      "position": [2660, 200],
+      "typeVersion": 1
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.linkedin.com/v2/ugcPosts",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "linkedInOAuth2Api",
+        "sendBody": true,
+        "bodyParameters": {
+          "parameters": [
+            {
+              "name": "author",
+              "value": "=\"urn:li:person:YOUR_PERSON_URN\""
+            },
+            {
+              "name": "lifecycleState",
+              "value": "=\"PUBLISHED\""
+            },
+            {
+              "name": "specificContent",
+              "value": "={{ { \"com.linkedin.ugc.ShareContent\": { \"shareCommentary\": { \"text\": $('Check & Extract Post Data').item.json.title + \"\\n\\nRead the full article: \" + $('Check & Extract Post Data').item.json.post_link + \"\\n\\n#AI #Innovation #Tech\" }, \"shareMediaCategory\": \"IMAGE\", \"media\": $json.assets.map(a => ({ \"status\": \"READY\", \"media\": a })) } } }}"
+            },
+            {
+              "name": "visibility",
+              "value": "={{ { \"com.linkedin.ugc.MemberNetworkVisibility\": \"PUBLIC\" } }}"
+            }
+          ]
+        }
+      },
+      "id": "create-linkedin-post",
+      "name": "Create LinkedIn Post",
+      "type": "n8n-nodes-base.httpRequest",
+      "position": [2880, 200],
+      "typeVersion": 4.2
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "name": "last_post_id",
+              "value": "={{ $('Check & Extract Post Data').item.json.post_id }}",
+              "type": "number"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "save-last-processed",
+      "name": "Save Last Processed ID",
+      "type": "n8n-nodes-base.set",
+      "position": [3100, 200],
+      "typeVersion": 3.4
+    },
+    {
+      "parameters": {
+        "url": "=https://YOUR-STORAGE.railway.app/save-last-id",
+        "method": "POST",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ $json }}",
+        "options": {}
+      },
+      "id": "store-last-id",
+      "name": "Store Last ID (Optional)",
+      "type": "n8n-nodes-base.httpRequest",
+      "position": [3320, 200],
+      "typeVersion": 4.2,
+      "onError": "continueRegularOutput",
+      "notes": "Optional: Store last processed ID in external storage. Can use n8n's built-in storage or skip this node."
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "name": "last_post_id",
+              "value": "=0",
+              "type": "number"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "get-last-processed-id",
+      "name": "Get Last Processed ID",
+      "type": "n8n-nodes-base.set",
+      "position": [900, 400],
+      "typeVersion": 3.4,
+      "notes": "Initialize with 0 or load from storage. In production, use n8n's workflow data storage or external DB."
+    }
+  ],
+  "connections": {
+    "Schedule Trigger": {
+      "main": [[{"node": "Get Latest WordPress Post", "type": "main", "index": 0}]]
+    },
+    "Get Latest WordPress Post": {
+      "main": [[{"node": "Check & Extract Post Data", "type": "main", "index": 0}]]
+    },
+    "Check & Extract Post Data": {
+      "main": [[{"node": "If New Post", "type": "main", "index": 0}]]
+    },
+    "If New Post": {
+      "main": [
+        [
+          {"node": "Get Featured Image URL", "type": "main", "index": 0},
+          {"node": "Get Last Processed ID", "type": "main", "index": 0}
+        ]
+      ]
+    },
+    "Get Featured Image URL": {
+      "main": [[{"node": "Extract Image URL", "type": "main", "index": 0}]]
+    },
+    "Extract Image URL": {
+      "main": [[{"node": "Generate Carousel Slides", "type": "main", "index": 0}]]
+    },
+    "Generate Carousel Slides": {
+      "main": [[{"node": "Convert Slides to Binary", "type": "main", "index": 0}]]
+    },
+    "Convert Slides to Binary": {
+      "main": [[{"node": "Register LinkedIn Upload", "type": "main", "index": 0}]]
+    },
+    "Register LinkedIn Upload": {
+      "main": [[{"node": "Upload Image to LinkedIn", "type": "main", "index": 0}]]
+    },
+    "Upload Image to LinkedIn": {
+      "main": [[{"node": "Extract Asset URN", "type": "main", "index": 0}]]
+    },
+    "Extract Asset URN": {
+      "main": [[{"node": "Aggregate All Assets", "type": "main", "index": 0}]]
+    },
+    "Aggregate All Assets": {
+      "main": [[{"node": "Create LinkedIn Post", "type": "main", "index": 0}]]
+    },
+    "Create LinkedIn Post": {
+      "main": [[{"node": "Save Last Processed ID", "type": "main", "index": 0}]]
+    },
+    "Save Last Processed ID": {
+      "main": [[{"node": "Store Last ID (Optional)", "type": "main", "index": 0}]]
+    }
+  },
+  "pinData": {},
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "staticData": null,
+  "tags": [],
+  "triggerCount": 0,
+  "updatedAt": "2025-01-17T12:00:00.000Z",
+  "versionId": "1"
+}
+
